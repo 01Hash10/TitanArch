@@ -1,0 +1,96 @@
+services:
+  # --- INFRAESTRUTURA BASE ---
+  postgres:
+    image: timescale/timescaledb:latest-pg14
+    container_name: postgres_db
+    environment:
+      - POSTGRES_USER=user
+      - POSTGRES_PASSWORD=password
+      - POSTGRES_DB=rfid_db
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+
+  zookeeper:
+    image: confluentinc/cp-zookeeper:7.3.3
+    container_name: zookeeper
+    ports:
+      - "21821:2181"
+    environment:
+      ZOOKEEPER_SERVER_ID: 1
+      ZOOKEEPER_CLIENT_PORT: 2181
+      ZOOKEEPER_TICK_TIME: 2000
+
+  kafka:
+    image: confluentinc/cp-kafka:7.3.3  # <--- A MUDANÇA PRINCIPAL: FIXANDO A VERSÃO
+    container_name: kafka
+    depends_on:
+      - zookeeper
+    ports:
+      - "9092:9092"
+    command: >
+      bash -c
+      "
+        echo 'Waiting for Zookeeper to be ready...' &&
+        cub zk-ready zookeeper:2181 60 &&
+        echo 'Zookeeper is ready!' &&
+        /etc/confluent/docker/run
+      "
+    environment:
+      KAFKA_BROKER_ID: 1
+      KAFKA_ZOOKEEPER_CONNECT: 'zookeeper:2181'
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: PLAINTEXT:PLAINTEXT,PLAINTEXT_HOST:PLAINTEXT
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka:29092,PLAINTEXT_HOST://localhost:9092
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: 0
+      KAFKA_CREATE_TOPICS: "rfid_reads:1:1"
+
+  redis:
+    image: redis:7-alpine
+    container_name: redis_cache
+    ports:
+      - "6379:6379"
+
+  # --- NOSSOS MICROSERVIÇOS ---
+  ingestion-api:
+    build: ./services/ingestion-api
+    container_name: ingestion_api
+    ports:
+      - "8080:8080" # Expõe a API de ingestão
+    depends_on:
+      - kafka
+    environment:
+      - KAFKA_BROKER=kafka:29092
+      - KAFKA_TOPIC=rfid_reads
+
+  worker:
+    build: ./services/worker
+    container_name: worker_service
+    depends_on:
+      - kafka
+      - postgres
+    environment:
+      - KAFKA_BROKER=kafka:29092
+      - KAFKA_TOPIC=rfid_reads
+      - DATABASE_URL=postgres://user:password@postgres:5432/rfid_db?sslmode=disable
+
+  query-api:
+    build:
+      context: ./services/query-api
+      dockerfile: Dockerfile.dev
+    container_name: query_api
+    ports:
+      - "8081:8081" # Expõe a API de consulta
+    depends_on:
+      - postgres
+      - redis
+    environment:
+      - DATABASE_URL=postgres://user:password@postgres:5432/rfid_db?sslmode=disable
+      - REDIS_URL=redis://redis:6379
+    volumes:
+      - ./services/query-api/src:/app/src
+      - /app/node_modules
+
+volumes:
+  postgres_data: {}
