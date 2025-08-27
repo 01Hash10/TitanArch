@@ -16,6 +16,13 @@ type RfidRead struct {
 	Timestamp int64  `json:"timestamp"`
 }
 
+type RfidReadWithID struct {
+	ID        int    `json:"ID"`
+	TagID     string `json:"tag_id"`
+	ReaderId  string `json:"reader_id"`
+	Timestamp int64  `json:"timestamp"`
+}
+
 func main() {
 	// --- Configuracao do Producer Kafka ---
 	kafkaBroker := os.Getenv("KAFKA_BROKER")
@@ -47,6 +54,8 @@ func main() {
 		// 1. Recebe e valida o corpo da requisicao
 		var read RfidRead
 		if err := c.BodyParser(&read); err != nil {
+			log.Printf("Erro ao parsear corpo da requisicao: %v", err)
+			log.Printf("Corpo recebido: %s", c.Body())
 			return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": "corpo da requisicao invalido"})
 		}
 
@@ -63,6 +72,34 @@ func main() {
 		}, nil)
 
 		// 4. Retorna imediatamente para o cliente
+		return c.SendStatus(fiber.StatusAccepted)
+	})
+
+	app.Post("/ingest-batch", func(c *fiber.Ctx) error {
+		// 1. Recebe e valida o corpo da requisicao
+		var reads []RfidReadWithID
+		if err := c.BodyParser(&reads); err != nil {
+			log.Printf("Erro ao parsear corpo da requisicao: %v", err)
+			log.Printf("Corpo recebido: %s", c.Body())
+			return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "corpo da requisicao invalido"})
+		}
+
+		// 2. Itera sobrea as leituras e envia para o Kafka
+		for _, read := range reads {
+			// Converte a struct para JSON
+			jsonData, err := json.Marshal(read)
+			if err != nil {
+				log.Printf("Erro ao serializar a leitura %v: %v", read.ID, err)
+				continue
+			}
+
+			// Produz a mensagem no Kafka (de forma assincrona)
+			producer.Produce(&kafka.Message{
+				TopicPartition: kafka.TopicPartition{Topic: &kafkaTopic, Partition: kafka.PartitionAny},
+				Value:          jsonData,
+			}, nil)
+		}
+
 		return c.SendStatus(fiber.StatusAccepted)
 	})
 
