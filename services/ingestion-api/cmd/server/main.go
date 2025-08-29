@@ -98,6 +98,8 @@ func main() {
 				TopicPartition: kafka.TopicPartition{Topic: &kafkaTopic, Partition: kafka.PartitionAny},
 				Value:          jsonData,
 			}, nil)
+
+			log.Printf("Leitura com ID %d enviada para o Kafka", read.ID)
 		}
 
 		return c.SendStatus(fiber.StatusAccepted)
